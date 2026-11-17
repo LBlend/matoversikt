@@ -1,0 +1,22 @@
+# Traefik example. Use together with the main compose file:
+#   docker compose -f compose.yml -f deploy/compose.traefik.yml up -d
+# Assumes Traefik runs on the external docker network "traefik" with a "websecure" entrypoint
+# and a "letsencrypt" cert resolver. Adjust names to your Traefik setup.
+
+services:
+  app:
+    ports: !reset []
+    networks: [default, traefik]
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: traefik
+      traefik.http.routers.matoversikt.rule: Host(`mat.example.com`)
+      traefik.http.routers.matoversikt.entrypoints: websecure
+      traefik.http.routers.matoversikt.tls.certresolver: letsencrypt
+      traefik.http.services.matoversikt.loadbalancer.server.port: "8080"
+      # Traefik has no upload size limit by default. If you use the buffering middleware,
+      # set maxRequestBodyBytes >= MAX_UPLOAD_MB.
+
+networks:
+  traefik:
+    external: true

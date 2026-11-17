@@ -1,0 +1,7 @@
+# Caddy example (automatic HTTPS). Assumes the app is published on 127.0.0.1:8080.
+mat.example.com {
+	request_body {
+		max_size 30MB
+	}
+	reverse_proxy 127.0.0.1:8080
+}

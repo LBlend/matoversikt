@@ -1,0 +1,70 @@
+# Matoversikt: app (API + web UI), background worker and Postgres.
+# Put any reverse proxy in front of the app port (see deploy/ for nginx, Traefik and Caddy examples).
+#
+#   cp .env.example .env   # then edit it
+#   docker compose up -d --build
+#   docker compose --profile ollama up -d   # also run a local Ollama container
+
+x-app: &app
+  image: matoversikt:latest
+  env_file: .env
+  environment:
+    DATABASE_URL: postgres://matoversikt:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/matoversikt
+    DATA_DIR: /data
+  volumes:
+    - uploads:/data
+  depends_on:
+    db:
+      condition: service_healthy
+  restart: unless-stopped
+
+services:
+  app:
+    <<: *app
+    build: .
+    command: ["serve"]
+    ports:
+      - "${APP_BIND:-127.0.0.1}:${APP_PORT:-8080}:8080"
+
+  worker:
+    <<: *app
+    command: ["worker"]
+
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: matoversikt
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: matoversikt
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U matoversikt"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  # Optional local LLM. Enable with `--profile ollama`, then pull a model:
+  #   docker compose exec ollama ollama pull qwen2.5vl:3b
+  ollama:
+    image: ollama/ollama:latest
+    profiles: ["ollama"]
+    volumes:
+      - ollama:/root/.ollama
+    environment:
+      OLLAMA_KEEP_ALIVE: 30m
+    restart: unless-stopped
+    # NVIDIA GPU (needs nvidia-container-toolkit on the host):
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: all
+    #           capabilities: [gpu]
+
+volumes:
+  uploads:
+  pgdata:
+  ollama:

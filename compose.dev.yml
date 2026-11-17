@@ -1,0 +1,14 @@
+# Development database only: docker compose -f compose.dev.yml up -d
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: matoversikt
+      POSTGRES_PASSWORD: matoversikt
+      POSTGRES_DB: matoversikt
+    ports:
+      - "127.0.0.1:${DEV_DB_PORT:-5432}:5432"
+    volumes:
+      - devdb:/var/lib/postgresql/data
+volumes:
+  devdb:
