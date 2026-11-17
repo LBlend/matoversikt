@@ -486,6 +486,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/stats/inflation/categories": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["inflation_by_category"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/stats/products/{id}/prices": {
         parameters: {
             query?: never;
@@ -621,6 +637,24 @@ export interface components {
             /** Format: double */
             total: number;
         };
+        CategoryInflation: {
+            change: components["schemas"]["PeriodChange"];
+            name_en: string;
+            name_nb: string;
+            /**
+             * @description Purchases compared with an earlier purchase of the same item, within the compared months.
+             *     Few observations = unreliable.
+             */
+            observations: number;
+            slug: string;
+            /** Format: double */
+            spend: number;
+            ssb_code: string;
+            ssb_label_en: string;
+            ssb_label_nb: string;
+            /** Format: uuid */
+            tag_id: string;
+        };
         CategoryShare: {
             has_children: boolean;
             name_en: string;
@@ -722,6 +756,13 @@ export interface components {
             index: components["schemas"]["IndexPoint"][];
             /** @description Items bought at least twice in different months, biggest increase first. */
             movers: components["schemas"]["PriceMover"][];
+            official?: components["schemas"]["OfficialComparison"] | null;
+        };
+        InflationByCategory: {
+            /** @description Categories with an SSB counterpart and enough data, most spent on first. */
+            categories: components["schemas"]["CategoryInflation"][];
+            /** @description Latest month SSB has published; `None` if no official data has been downloaded. */
+            latest_official_month?: string | null;
         };
         LlmSettings: {
             /** @description Models the endpoint serves. For Ollama: `ollama pull <model>` to add more. */
@@ -778,9 +819,37 @@ export interface components {
         NewToken: {
             name: string;
         };
+        /** @description The official consumer price index from Statistics Norway (SSB) for the same products. */
+        OfficialComparison: {
+            change?: components["schemas"]["PeriodChange"] | null;
+            /** @description SSB consumption group (COICOP), e.g. "01" (food and non-alcoholic beverages) or "01.1.4.5" (cheese). */
+            code: string;
+            label_en: string;
+            label_nb: string;
+            /** @description Latest month SSB has published. */
+            latest_month?: string | null;
+            /** @description One point per month of the personal index. */
+            points: components["schemas"]["OfficialPoint"][];
+        };
+        OfficialPoint: {
+            /**
+             * Format: double
+             * @description Official index rebased to the personal index's scale (equal in the first shared month).
+             */
+            index?: number | null;
+            month: string;
+        };
         OidcInfo: {
             enabled: boolean;
             label: string;
+        };
+        PeriodChange: {
+            from_month: string;
+            /** Format: double */
+            official_pct: number;
+            /** Format: double */
+            personal_pct: number;
+            to_month: string;
         };
         Preset: {
             id: string;
@@ -2129,6 +2198,30 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Inflation"];
+                };
+            };
+        };
+    };
+    inflation_by_category: {
+        parameters: {
+            query?: {
+                /** @description First day included (YYYY-MM-DD). Default depends on the endpoint. */
+                from?: string | null;
+                /** @description First day NOT included (YYYY-MM-DD). Default: tomorrow. */
+                to?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InflationByCategory"];
                 };
             };
         };

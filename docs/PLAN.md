@@ -34,13 +34,17 @@ Self-hosted web app for grocery receipts:
 | Theme | Light / dark / follow system | Owner request |
 | Users | Single user now, **multi-user ready**: all receipts are scoped by `user_id`; product catalogue, tags, stores and chains are shared | |
 | Language | UI in **Norwegian (nb) and English (en)**. Tags have `name_nb` + `name_en` | |
-| Network | **Offline by default.** Any external service must be optional and opt-in, and the owner must be told *what* and *why* first | Privacy |
+| Network | **Offline by default.** Any external service must be optional, and the owner must be told *what* and *why* first. Exception approved by the owner: SSB (below) | Privacy |
 
-### Candidate external services (NOT enabled; ask the owner before adding)
-- **Kassalapp API** (kassal.app): Norwegian product database (EAN, sizes, categories). Would improve
-  automatic size/tag detection. Sends product names to a third party.
-- **SSB KPI API** (data.ssb.no): official Norwegian consumer price index, to compare against the
-  personal index. Only fetches public statistics; sends nothing personal.
+### External services
+- **SSB KPI** (data.ssb.no), **enabled** (owner approved 2026-11-18): official Norwegian consumer
+  price index, table 14700 (2025=100, monthly, published ~10th of the month after). Downloaded once a
+  day by the `serve` process (`backend/src/ssb.rs`) for the codes tags map to (`tags.ssb_code`,
+  seeded in `migrations/0003_ssb.sql`; nearest ancestor's code is used). Plain GET, sends nothing
+  personal. Off with `SSB_ENABLED=false`. Data is CC BY 4.0: keep the source line in the UI.
+  Note: the older table 03013 (2015=100) stopped at 2025M12; don't switch back to it.
+- **Kassalapp API** (kassal.app), NOT enabled, ask first: Norwegian product database (EAN, sizes,
+  categories). Would improve automatic size/tag detection. Sends product names to a third party.
 
 ## 3. Architecture
 
@@ -93,6 +97,10 @@ uploads volume: /data/uploads (original receipt files)
   observed price per unit; spend-weighted geometric mean of the ratios, chained month to month (base 100).
 - **Chain comparison**: products bought at both chains in the period; median price per unit at each;
   basket difference = geometric mean of ratios; shows number of products so the user can judge reliability.
+- **SSB comparison**: the official index for the chosen category (or "01 food and non-alcoholic
+  beverages" for all items) is rebased to the personal index's first month and drawn next to it.
+  Per category (`/stats/inflation/categories`): the personal index restricted to that tag vs SSB,
+  over the months both cover (SSB lags about a month). Few compared purchases are flagged in the UI.
 
 ## 4. LLM model presets (shown in Settings)
 
@@ -150,12 +158,14 @@ Dockerfile          Multi-stage: frontend build → Rust build → slim runtime 
 - Chain comparison and inflation use the paid price (after discounts). An option to use the
   undiscounted price could be useful.
 - Price index mixes chains (it's "what you paid"); a per-chain index could be added.
+- A tag's SSB group (`tags.ssb_code`) can't be edited in the UI yet; new tags inherit their
+  parent's group. Non-food tags (household, personal care, ...) have no SSB group.
 
 ### Later / ideas
 - Mobile app (React Native / Expo) using the generated OpenAPI client
 - Tesseract OCR fallback for fast CPU-only processing
 - Embedding-based product matching (pgvector)
-- Optional Kassalapp / SSB integrations (see section 2)
+- Optional Kassalapp integration (see section 2; ask the owner first)
 - Per-user settings, household sharing
 
 ## 7. Testing
@@ -171,6 +181,14 @@ Dockerfile          Multi-stage: frontend build → Rust build → slim runtime 
 ## 8. Progress log
 
 Newest first. Each entry: date, what was done, what's next, known issues.
+
+### 2026-11-18 — session 1, continued
+- Initial git commit.
+- Owner approved fetching from SSB. Added the official consumer price index (table 14700): daily
+  download, tag → SSB group mapping, SSB line in the price index chart, "SSB, same months" tile,
+  and a per-category "your prices vs SSB" table. Tested against the live SSB API.
+- Found why the bash tool hung: the owner's zsh `chpwd` hook runs `eza`; see CLAUDE.md.
+- Still waiting for real receipts (owner has none at hand right now).
 
 ### 2026-11-17 — session 1
 - Agreed on stack and decisions (section 2). Wrote this plan.

@@ -9,6 +9,7 @@ mod llm;
 mod oidc;
 mod pipeline;
 mod spa;
+mod ssb;
 mod stats;
 
 use std::sync::Arc;
@@ -82,6 +83,9 @@ async fn main() -> anyhow::Result<()> {
                         tracing::error!(error = ?e, "worker stopped");
                     }
                 });
+            }
+            if state.cfg.ssb_enabled {
+                tokio::spawn(ssb::run(state.clone()));
             }
             let app = api::app(state.clone());
             let listener = tokio::net::TcpListener::bind(&state.cfg.bind_addr).await?;

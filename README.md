@@ -9,7 +9,9 @@ products with pack sizes and categories, so you can see:
 - spending per category (dairy → cheese → ...), with drill-down
 - price history per product, compared per kg / litre / piece, so a 700 g and a 1 kg cheese are
   comparable
-- your **personal inflation**: a price index built from what you actually buy
+- your **personal inflation**: a price index built from what you actually buy, next to the official
+  consumer price index from Statistics Norway (SSB), overall and per category (your cheese prices
+  vs SSB's "Ost")
 - **chain comparison**: how much cheaper or more expensive one chain is for the items you buy at both
 - search by product or category ("ost", "meieri", "cheese", "dairy")
 
@@ -17,7 +19,8 @@ When the app isn't sure which product or pack size a line is, it **asks you** an
 answer for next time.
 
 The UI is in Norwegian and English, with light and dark mode. Everything runs locally; no data
-leaves your server.
+leaves your server. The only outgoing request is a daily download of public price statistics from
+SSB (`data.ssb.no`), which sends nothing about you; set `SSB_ENABLED=false` to turn it off.
 
 ## Quick start
 

@@ -61,6 +61,38 @@ pub fn price_index(rows: &[MonthlyPrice]) -> Vec<IndexPoint> {
     out
 }
 
+/// Price change of the personal index and of an official index over the same months.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PeriodChange {
+    pub from_month: String,
+    pub to_month: String,
+    pub personal_pct: f64,
+    pub official_pct: f64,
+}
+
+/// Compare the personal index with an official one ("YYYY-MM" -> value) over the longest span of
+/// months both cover: from the first personal month to the last personal month the official
+/// statistic has been published for.
+pub fn period_change(index: &[IndexPoint], official: &HashMap<String, f64>) -> Option<PeriodChange> {
+    let mut both = index.iter().filter_map(|p| official.get(&p.month).map(|o| (p, *o)));
+    let (first, first_off) = both.next()?;
+    let (last, last_off) = both.next_back()?;
+    let compared: usize = index
+        .iter()
+        .filter(|p| p.month > first.month && p.month <= last.month)
+        .map(|p| p.observations)
+        .sum();
+    if compared == 0 || first.index <= 0.0 || first_off <= 0.0 {
+        return None;
+    }
+    Some(PeriodChange {
+        from_month: first.month.clone(),
+        to_month: last.month.clone(),
+        personal_pct: (last.index / first.index - 1.0) * 100.0,
+        official_pct: (last_off / first_off - 1.0) * 100.0,
+    })
+}
+
 /// Geometric mean of price ratios b/a, as a percentage difference (positive = b is more expensive).
 pub fn basket_difference_pct(pairs: &[(f64, f64)]) -> Option<f64> {
     let logs: Vec<f64> = pairs
@@ -100,6 +132,26 @@ mod tests {
         assert_eq!(idx[0].observations, 0);
         assert!((idx[1].index - 110.0).abs() < 1e-9);
         assert!((idx[2].index - 121.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn change_against_official_index() {
+        let p = |m: &str, index: f64, observations: usize| IndexPoint { month: m.into(), index, observations };
+        let index = vec![p("2026-08", 100.0, 0), p("2026-09", 103.0, 2), p("2026-11", 106.0, 1)];
+        // SSB has not published November yet, so the comparison stops at September.
+        let official: HashMap<String, f64> = [("2026-08".into(), 104.0), ("2026-09".into(), 105.04), ("2026-10".into(), 106.0)].into();
+        let c = period_change(&index, &official).unwrap();
+        assert_eq!((c.from_month.as_str(), c.to_month.as_str()), ("2026-08", "2026-09"));
+        assert!((c.personal_pct - 3.0).abs() < 1e-9);
+        assert!((c.official_pct - 1.0).abs() < 1e-9);
+
+        // Only one shared month: nothing to compare.
+        let official: HashMap<String, f64> = [("2026-08".into(), 104.0)].into();
+        assert_eq!(period_change(&index, &official), None);
+        // No comparable purchases in the span.
+        let flat = vec![p("2026-08", 100.0, 0), p("2026-09", 100.0, 0)];
+        let official: HashMap<String, f64> = [("2026-08".into(), 104.0), ("2026-09".into(), 105.0)].into();
+        assert_eq!(period_change(&flat, &official), None);
     }
 
     #[test]

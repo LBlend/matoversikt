@@ -19,11 +19,18 @@ export function num(value: number | null | undefined, decimals = 2): string {
 
 export function pct(value: number | null | undefined, decimals = 1, signed = true): string {
   if (value == null || Number.isNaN(value)) return "–";
-  const s = new Intl.NumberFormat(locale(), { maximumFractionDigits: decimals, minimumFractionDigits: decimals }).format(
-    Math.abs(value),
-  );
-  if (!signed) return `${s} %`;
-  return `${value > 0 ? "+" : value < 0 ? "−" : "±"}${s} %`;
+  return `${signed ? signedNum(value, decimals) : fixed(Math.abs(value), decimals)} %`;
+}
+
+function fixed(value: number, decimals: number): string {
+  return new Intl.NumberFormat(locale(), { maximumFractionDigits: decimals, minimumFractionDigits: decimals }).format(value);
+}
+
+/** Number with an explicit sign: "+1,5", "−0,3", "±0,0". */
+export function signedNum(value: number | null | undefined, decimals = 1): string {
+  if (value == null || Number.isNaN(value)) return "–";
+  const sign = Number(Math.abs(value).toFixed(decimals)) === 0 ? "±" : value > 0 ? "+" : "−";
+  return `${sign}${fixed(Math.abs(value), decimals)}`;
 }
 
 export function date(value: string | null | undefined, withTime = false): string {

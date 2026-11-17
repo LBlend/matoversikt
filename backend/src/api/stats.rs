@@ -18,7 +18,7 @@ use crate::{
     AppState,
     auth::AuthUser,
     error::{AppError, AppResult},
-    stats,
+    ssb, stats,
 };
 
 pub fn router() -> OpenApiRouter<AppState> {
@@ -28,6 +28,7 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(categories))
         .routes(routes!(product_prices))
         .routes(routes!(inflation))
+        .routes(routes!(inflation_by_category))
         .routes(routes!(compare_chains))
 }
 
@@ -431,27 +432,71 @@ pub struct Inflation {
     change_pct: Option<f64>,
     /// Items bought at least twice in different months, biggest increase first.
     movers: Vec<PriceMover>,
+    /// Official consumer price index (SSB) for comparison; `None` if not downloaded or no counterpart.
+    official: Option<OfficialComparison>,
 }
 
-#[utoipa::path(get, path = "/stats/inflation", tag = "stats", security(("bearer" = [])), params(InflationParams),
-    responses((status = 200, body = Inflation)))]
-async fn inflation(State(state): State<AppState>, user: AuthUser, Query(p): Query<InflationParams>) -> AppResult<Json<Inflation>> {
-    let (from, to) = Period { from: p.from, to: p.to }.resolve(23);
-    let tz = state.cfg.timezone.name();
+#[derive(Serialize, ToSchema)]
+pub struct OfficialPoint {
+    month: String,
+    /// Official index rebased to the personal index's scale (equal in the first shared month).
+    index: Option<f64>,
+}
 
-    #[derive(sqlx::FromRow)]
-    struct Row {
-        month: String,
-        product_id: Uuid,
-        variant_id: Option<Uuid>,
-        name: String,
-        variant_label: Option<String>,
-        unit_kind: String,
-        price: Decimal,
-        spend: Decimal,
+#[derive(Serialize, ToSchema)]
+pub struct PeriodChange {
+    from_month: String,
+    to_month: String,
+    personal_pct: f64,
+    official_pct: f64,
+}
+
+impl From<stats::PeriodChange> for PeriodChange {
+    fn from(c: stats::PeriodChange) -> Self {
+        PeriodChange { from_month: c.from_month, to_month: c.to_month, personal_pct: c.personal_pct, official_pct: c.official_pct }
     }
-    // Compare like with like: the same variant (pack size) where known, otherwise the product.
-    let rows: Vec<Row> = sqlx::query_as(AssertSqlSafe(format!(
+}
+
+/// The official consumer price index from Statistics Norway (SSB) for the same products.
+#[derive(Serialize, ToSchema)]
+pub struct OfficialComparison {
+    /// SSB consumption group (COICOP), e.g. "01" (food and non-alcoholic beverages) or "01.1.4.5" (cheese).
+    code: String,
+    label_nb: String,
+    label_en: String,
+    /// One point per month of the personal index.
+    points: Vec<OfficialPoint>,
+    /// Personal vs official change over the months both cover. `None` if there is too little data.
+    change: Option<PeriodChange>,
+    /// Latest month SSB has published.
+    latest_month: Option<String>,
+}
+
+/// One row as loaded for the price index: an item's average price per unit in one month.
+#[derive(sqlx::FromRow)]
+struct PriceRow {
+    month: String,
+    product_id: Uuid,
+    variant_id: Option<Uuid>,
+    name: String,
+    variant_label: Option<String>,
+    unit_kind: String,
+    price: Decimal,
+    spend: Decimal,
+}
+
+impl PriceRow {
+    /// Compare like with like: the same variant (pack size) where known, otherwise the product.
+    fn key(&self) -> Uuid {
+        self.variant_id.unwrap_or(self.product_id)
+    }
+    fn monthly(&self) -> stats::MonthlyPrice {
+        stats::MonthlyPrice { month: self.month.clone(), key: self.key(), price: f(Some(self.price)), spend: f(Some(self.spend)) }
+    }
+}
+
+async fn price_rows(state: &AppState, user_id: Uuid, from: NaiveDate, to: NaiveDate, tag_id: Option<Uuid>) -> AppResult<Vec<PriceRow>> {
+    Ok(sqlx::query_as(AssertSqlSafe(format!(
         "WITH RECURSIVE sub AS (SELECT id FROM tags WHERE id = $5
                                 UNION ALL SELECT t.id FROM tags t JOIN sub ON t.parent_id = sub.id)
          SELECT to_char(r.purchased_at AT TIME ZONE $4, 'YYYY-MM') AS month, l.product_id, l.variant_id,
@@ -465,16 +510,21 @@ async fn inflation(State(state): State<AppState>, user: AuthUser, Query(p): Quer
          GROUP BY 1, 2, 3, 4, 5, 6
          ORDER BY 1"
     )))
-    .bind(user.id).bind(from).bind(to).bind(tz).bind(p.tag_id)
+    .bind(user_id).bind(from).bind(to).bind(state.cfg.timezone.name()).bind(tag_id)
     .fetch_all(&state.db)
-    .await?;
+    .await?)
+}
 
-    let key = |r: &Row| r.variant_id.unwrap_or(r.product_id);
-    let monthly: Vec<stats::MonthlyPrice> = rows
-        .iter()
-        .map(|r| stats::MonthlyPrice { month: r.month.clone(), key: key(r), price: f(Some(r.price)), spend: f(Some(r.spend)) })
-        .collect();
-    let index: Vec<IndexPoint> = stats::price_index(&monthly)
+#[utoipa::path(get, path = "/stats/inflation", tag = "stats", security(("bearer" = [])), params(InflationParams),
+    responses((status = 200, body = Inflation)))]
+async fn inflation(State(state): State<AppState>, user: AuthUser, Query(p): Query<InflationParams>) -> AppResult<Json<Inflation>> {
+    let (from, to) = Period { from: p.from, to: p.to }.resolve(23);
+    let rows = price_rows(&state, user.id, from, to, p.tag_id).await?;
+
+    let monthly: Vec<stats::MonthlyPrice> = rows.iter().map(PriceRow::monthly).collect();
+    let raw_index = stats::price_index(&monthly);
+    let official = official_comparison(&state, p.tag_id, &raw_index, from, to).await?;
+    let index: Vec<IndexPoint> = raw_index
         .into_iter()
         .map(|p| IndexPoint { month: p.month, index: p.index, observations: p.observations })
         .collect();
@@ -485,9 +535,9 @@ async fn inflation(State(state): State<AppState>, user: AuthUser, Query(p): Quer
     };
 
     // First and last month per item.
-    let mut first_last: HashMap<Uuid, (&Row, &Row)> = HashMap::new();
+    let mut first_last: HashMap<Uuid, (&PriceRow, &PriceRow)> = HashMap::new();
     for r in &rows {
-        first_last.entry(key(r)).and_modify(|e| e.1 = r).or_insert((r, r));
+        first_last.entry(r.key()).and_modify(|e| e.1 = r).or_insert((r, r));
     }
     let mut movers: Vec<PriceMover> = first_last
         .into_values()
@@ -509,7 +559,137 @@ async fn inflation(State(state): State<AppState>, user: AuthUser, Query(p): Quer
         })
         .collect();
     movers.sort_by(|a, b| b.change_pct.total_cmp(&a.change_pct));
-    Ok(Json(Inflation { index, change_pct, movers }))
+    Ok(Json(Inflation { index, change_pct, movers, official }))
+}
+
+async fn official_comparison(
+    state: &AppState,
+    tag_id: Option<Uuid>,
+    index: &[stats::IndexPoint],
+    from: NaiveDate,
+    to: NaiveDate,
+) -> AppResult<Option<OfficialComparison>> {
+    if index.is_empty() {
+        return Ok(None);
+    }
+    let Some(group) = ssb::group_for_tag(&state.db, tag_id).await? else { return Ok(None) };
+    let values = ssb::values(&state.db, std::slice::from_ref(&group.code), from, to).await?;
+    let Some(series) = values.get(&group.code) else { return Ok(None) };
+    // Rebase so both lines start together in the first month they share.
+    let scale = index
+        .iter()
+        .find_map(|p| series.get(&p.month).map(|o| p.index / o))
+        .unwrap_or(1.0);
+    let points = index
+        .iter()
+        .map(|p| OfficialPoint { month: p.month.clone(), index: series.get(&p.month).map(|o| o * scale) })
+        .collect();
+    Ok(Some(OfficialComparison {
+        code: group.code,
+        label_nb: group.label_nb,
+        label_en: group.label_en,
+        points,
+        change: stats::period_change(index, series).map(Into::into),
+        latest_month: ssb::latest_month(&state.db).await?,
+    }))
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct CategoryInflation {
+    tag_id: Uuid,
+    slug: String,
+    name_nb: String,
+    name_en: String,
+    ssb_code: String,
+    ssb_label_nb: String,
+    ssb_label_en: String,
+    change: PeriodChange,
+    /// Purchases compared with an earlier purchase of the same item, within the compared months.
+    /// Few observations = unreliable.
+    observations: usize,
+    spend: f64,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct InflationByCategory {
+    /// Latest month SSB has published; `None` if no official data has been downloaded.
+    latest_official_month: Option<String>,
+    /// Categories with an SSB counterpart and enough data, most spent on first.
+    categories: Vec<CategoryInflation>,
+}
+
+#[utoipa::path(get, path = "/stats/inflation/categories", tag = "stats", security(("bearer" = [])), params(Period),
+    responses((status = 200, body = InflationByCategory)))]
+async fn inflation_by_category(State(state): State<AppState>, user: AuthUser, Query(p): Query<Period>) -> AppResult<Json<InflationByCategory>> {
+    let (from, to) = p.resolve(23);
+    let latest_official_month = ssb::latest_month(&state.db).await?;
+    if latest_official_month.is_none() {
+        return Ok(Json(InflationByCategory { latest_official_month, categories: vec![] }));
+    }
+    let rows = price_rows(&state, user.id, from, to, None).await?;
+
+    // Every tag with an SSB code that applies to each product (its own tags and their ancestors).
+    let product_tags: Vec<(Uuid, Uuid)> = sqlx::query_as(
+        "WITH RECURSIVE up AS (
+             SELECT pt.product_id, t.id, t.parent_id, t.ssb_code FROM product_tags pt JOIN tags t ON t.id = pt.tag_id
+             UNION
+             SELECT up.product_id, t.id, t.parent_id, t.ssb_code FROM up JOIN tags t ON t.id = up.parent_id)
+         SELECT DISTINCT product_id, id FROM up WHERE ssb_code IS NOT NULL",
+    )
+    .fetch_all(&state.db)
+    .await?;
+    let mut by_tag: HashMap<Uuid, BTreeSet<Uuid>> = HashMap::new();
+    for (product, tag) in product_tags {
+        by_tag.entry(tag).or_default().insert(product);
+    }
+
+    #[derive(sqlx::FromRow)]
+    struct TagRow {
+        id: Uuid,
+        slug: String,
+        name_nb: String,
+        name_en: String,
+        ssb_code: String,
+        label_nb: String,
+        label_en: String,
+    }
+    let tags: Vec<TagRow> = sqlx::query_as(
+        "SELECT t.id, t.slug, t.name_nb, t.name_en, t.ssb_code, g.label_nb, g.label_en
+         FROM tags t JOIN official_cpi_groups g ON g.code = t.ssb_code",
+    )
+    .fetch_all(&state.db)
+    .await?;
+    let codes: Vec<String> = tags.iter().map(|t| t.ssb_code.clone()).collect();
+    let official = ssb::values(&state.db, &codes, from, to).await?;
+
+    let mut categories = Vec::new();
+    for tag in tags {
+        let (Some(products), Some(series)) = (by_tag.get(&tag.id), official.get(&tag.ssb_code)) else { continue };
+        let rows: Vec<&PriceRow> = rows.iter().filter(|r| products.contains(&r.product_id)).collect();
+        let monthly: Vec<stats::MonthlyPrice> = rows.iter().map(|r| r.monthly()).collect();
+        let index = stats::price_index(&monthly);
+        let Some(change) = stats::period_change(&index, series) else { continue };
+        let observations = index
+            .iter()
+            .filter(|p| p.month > change.from_month && p.month <= change.to_month)
+            .map(|p| p.observations)
+            .sum();
+        let spend = rows.iter().map(|r| f(Some(r.spend))).sum();
+        categories.push(CategoryInflation {
+            tag_id: tag.id,
+            slug: tag.slug,
+            name_nb: tag.name_nb,
+            name_en: tag.name_en,
+            ssb_code: tag.ssb_code,
+            ssb_label_nb: tag.label_nb,
+            ssb_label_en: tag.label_en,
+            change: change.into(),
+            observations,
+            spend,
+        });
+    }
+    categories.sort_by(|a, b| b.spend.total_cmp(&a.spend));
+    Ok(Json(InflationByCategory { latest_official_month, categories }))
 }
 
 // ------------------------------------------------------------------ chain comparison

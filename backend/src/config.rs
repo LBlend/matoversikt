@@ -73,6 +73,12 @@ pub struct Config {
     /// Also run the background worker inside the `serve` process (single-container setups).
     #[arg(long, env = "RUN_WORKER", default_value_t = false)]
     pub run_worker: bool,
+
+    /// Download the official consumer price index from Statistics Norway (data.ssb.no) once a
+    /// day, to compare with your own prices. Only public statistics are fetched; nothing about
+    /// you or your receipts is sent. Set to false to keep the server fully offline.
+    #[arg(long, env = "SSB_ENABLED", default_value_t = true, action = clap::ArgAction::Set)]
+    pub ssb_enabled: bool,
 }
 
 /// Generic OpenID Connect login (Authentik, Keycloak, Zitadel, Google, ...).

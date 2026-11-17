@@ -9,7 +9,8 @@ progress-log entry (what was done, what's next, known issues).
 ## Rules
 - Decisions in `docs/PLAN.md` section 2 were made with the owner. Don't change them without asking.
 - Offline by default: never add calls to external services without asking the owner first and
-  explaining what data is sent and why.
+  explaining what data is sent and why. The one approved exception is SSB (`backend/src/ssb.rs`,
+  `SSB_ENABLED`); see `docs/PLAN.md` section 2.
 - No bundled reverse proxy; the app must work behind any proxy (nginx, Traefik, Caddy) and under a
   sub-path (`BASE_PATH` / `PUBLIC_URL`). Use relative URLs in the frontend (`basePath` in `api/client.ts`).
 - All UI text goes through i18n: add keys to both `frontend/src/i18n/nb.json` and `en.json`.
@@ -33,5 +34,6 @@ progress-log entry (what was done, what's next, known issues).
 
 ## Environment notes (owner's machine)
 - Port 5432 is taken by another container; use `DEV_DB_PORT=5433`.
-- Shell heredocs and `cd` outside the project have hung the Claude Code bash tool here; prefer the
-  Write/Edit tools and absolute paths.
+- The owner's zsh has a `chpwd` hook that runs `eza --git` after every `cd`, and it sometimes hangs
+  the Claude Code bash tool. Don't `cd`: use `pnpm -C frontend ...`, `cargo ... --manifest-path
+  backend/Cargo.toml` and absolute paths. Prefer the Write/Edit tools for file changes.
