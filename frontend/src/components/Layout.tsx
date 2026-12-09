@@ -17,6 +17,7 @@ import {
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api, LOGGED_OUT_EVENT, unwrap } from "../api/client";
+import { useAuth } from "../auth";
 import { UploadDialog } from "./UploadDialog";
 
 const NAV = [
@@ -33,6 +34,7 @@ const NAV = [
 export function Layout() {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const readOnly = useAuth().user?.read_only ?? false;
   const [uploadOpen, setUploadOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const pathname = useRouterState({ select: (s) => s.location.pathname });
@@ -90,7 +92,7 @@ export function Layout() {
       {/* Desktop sidebar */}
       <aside className="sticky top-0 hidden h-dvh w-60 shrink-0 flex-col gap-5 border-r border-line bg-surface-1 p-4 lg:flex">
         <Brand />
-        {uploadButton}
+        {!readOnly && uploadButton}
         {nav}
       </aside>
 
@@ -112,19 +114,27 @@ export function Layout() {
       )}
 
       <main className={clsx("mx-auto w-full max-w-6xl flex-1 px-4 pt-5 pb-28 sm:px-6 lg:px-8 lg:pt-8 lg:pb-12")}>
+        {readOnly && (
+          <p role="status" className="mb-5 rounded-lg border border-line bg-surface-1 px-3 py-2 text-sm text-ink-2">
+            {t("nav.readOnly")}
+          </p>
+        )}
         <Outlet />
       </main>
 
-      {/* Mobile upload button */}
-      <button
-        onClick={() => setUploadOpen(true)}
-        className="fixed right-5 bottom-5 z-20 flex size-14 items-center justify-center rounded-full bg-accent text-accent-contrast shadow-lg lg:hidden"
-        aria-label={t("upload.button")}
-      >
-        <Upload className="size-6" />
-      </button>
-
-      <UploadDialog open={uploadOpen} onClose={() => setUploadOpen(false)} />
+      {!readOnly && (
+        <>
+          {/* Mobile upload button */}
+          <button
+            onClick={() => setUploadOpen(true)}
+            className="fixed right-5 bottom-5 z-20 flex size-14 items-center justify-center rounded-full bg-accent text-accent-contrast shadow-lg lg:hidden"
+            aria-label={t("upload.button")}
+          >
+            <Upload className="size-6" />
+          </button>
+          <UploadDialog open={uploadOpen} onClose={() => setUploadOpen(false)} />
+        </>
+      )}
     </div>
   );
 }

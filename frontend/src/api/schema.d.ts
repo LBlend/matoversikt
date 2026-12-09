@@ -619,6 +619,7 @@ export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         AuthConfig: {
+            demo_login?: components["schemas"]["DemoLogin"] | null;
             /** @description No account exists yet: show the first-run setup screen. */
             needs_setup: boolean;
             oidc: components["schemas"]["OidcInfo"];
@@ -733,6 +734,10 @@ export interface components {
             password: string;
             /** @description Name for the created token, e.g. "web" or "iPhone". */
             token_name?: string | null;
+            username: string;
+        };
+        DemoLogin: {
+            password: string;
             username: string;
         };
         /** @description Error body returned by every endpoint. `code` is stable and meant for translation in clients. */
@@ -1262,6 +1267,8 @@ export interface components {
             is_admin: boolean;
             /** @description "nb" or "en" */
             locale: string;
+            /** @description The account may only look (e.g. a public demo); every change is refused with `read_only`. */
+            read_only: boolean;
             username: string;
         };
         Variant: {

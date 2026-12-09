@@ -46,6 +46,14 @@ pub struct AuthConfig {
     password_login: bool,
     registration_open: bool,
     oidc: OidcInfo,
+    /// Public demo instance: login shown on the login page (DEMO_LOGIN). The account is read-only.
+    demo_login: Option<DemoLogin>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct DemoLogin {
+    username: String,
+    password: String,
 }
 
 #[derive(Serialize, ToSchema, sqlx::FromRow)]
@@ -58,6 +66,9 @@ pub struct User {
     is_admin: bool,
     has_password: bool,
     created_at: DateTime<Utc>,
+    /// The account may only look (e.g. a public demo); every change is refused with `read_only`.
+    #[sqlx(skip)]
+    read_only: bool,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -79,11 +90,13 @@ pub struct Credentials {
 const USER_COLUMNS: &str =
     "id, username, display_name, locale, is_admin, password_hash IS NOT NULL AS has_password, created_at";
 
-async fn load_user(db: &sqlx::PgPool, id: Uuid) -> AppResult<User> {
-    Ok(sqlx::query_as(AssertSqlSafe(format!("SELECT {USER_COLUMNS} FROM users WHERE id = $1")))
+async fn load_user(state: &AppState, id: Uuid) -> AppResult<User> {
+    let mut user: User = sqlx::query_as(AssertSqlSafe(format!("SELECT {USER_COLUMNS} FROM users WHERE id = $1")))
         .bind(id)
-        .fetch_one(db)
-        .await?)
+        .fetch_one(&state.db)
+        .await?;
+    user.read_only = state.cfg.is_read_only(&user.username);
+    Ok(user)
 }
 
 async fn user_count(db: &sqlx::PgPool) -> AppResult<i64> {
@@ -102,6 +115,10 @@ async fn auth_config(State(state): State<AppState>) -> AppResult<Json<AuthConfig
         password_login: password_login_enabled(&state),
         registration_open: state.cfg.allow_registration && password_login_enabled(&state),
         oidc: OidcInfo { enabled: state.cfg.oidc.enabled(), label: state.cfg.oidc.oidc_button_label.clone() },
+        demo_login: state
+            .cfg
+            .demo_login()
+            .map(|(username, password)| DemoLogin { username: username.into(), password: password.into() }),
     }))
 }
 
@@ -134,7 +151,7 @@ async fn create_user(state: &AppState, c: &Credentials, is_admin: bool) -> AppRe
     }
     res?;
     let token = auth::create_token(&state.db, id, c.token_name.as_deref().unwrap_or("web")).await?;
-    Ok(LoginResponse { token, user: load_user(&state.db, id).await? })
+    Ok(LoginResponse { token, user: load_user(state, id).await? })
 }
 
 /// First-run setup: creates the admin account. Only works while no account exists.
@@ -172,7 +189,7 @@ async fn login(State(state): State<AppState>, Json(c): Json<Credentials>) -> App
         _ => return Err(AppError::Unauthorized),
     };
     let token = auth::create_token(&state.db, user_id, c.token_name.as_deref().unwrap_or("web")).await?;
-    Ok(Json(LoginResponse { token, user: load_user(&state.db, user_id).await? }))
+    Ok(Json(LoginResponse { token, user: load_user(&state, user_id).await? }))
 }
 
 /// Revokes the token used for this request.
@@ -184,7 +201,7 @@ async fn logout(State(state): State<AppState>, user: AuthUser) -> AppResult<Stat
 
 #[utoipa::path(get, path = "/auth/me", tag = "auth", security(("bearer" = [])), responses((status = 200, body = User)))]
 async fn me(State(state): State<AppState>, user: AuthUser) -> AppResult<Json<User>> {
-    Ok(Json(load_user(&state.db, user.id).await?))
+    Ok(Json(load_user(&state, user.id).await?))
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -228,7 +245,7 @@ async fn update_me(State(state): State<AppState>, user: AuthUser, Json(body): Js
             .execute(&state.db)
             .await?;
     }
-    Ok(Json(load_user(&state.db, user.id).await?))
+    Ok(Json(load_user(&state, user.id).await?))
 }
 
 #[derive(Serialize, ToSchema, sqlx::FromRow)]

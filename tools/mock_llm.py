@@ -2,13 +2,15 @@
 
 Receipt extraction: parses the PDF text it is given (format produced by make_pdf.py):
   first line = chain + store, "DATO yyyy-mm-dd hh:mm", item lines "TEXT ... PRICE", "TOTALT x".
-Images get a fixed Rema receipt. Product normalization: heuristics on the line text.
+Images get a fixed Rema receipt. Product normalization: heuristics on the line text, or the entry
+from an optional catalogue file (mock_llm.py <port> [catalogue.json], see tools/demo/).
 """
-import json, re, sys
+import json, os, re, sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 TAGS = {"jarlsberg": ["cheese"], "ost": ["cheese"], "melk": ["milk"], "banan": ["fruit"],
         "brød": ["bread"], "kjøttdeig": ["minced-meat"], "pose": ["bags"], "cola": ["soft-drinks"]}
+CATALOGUE = {}
 
 def extract_from_text(text):
     lines = [l.strip() for l in text.splitlines() if l.strip()]
@@ -32,6 +34,9 @@ def extract_from_text(text):
         if w:
             qty, unit = float(w.group(1).replace(",", ".")), "kg"
             name = name[:w.start()].strip()
+        n = re.search(r"\s(\d+) STK X [\d,]+$", name)
+        if n:
+            qty, name = int(n.group(1)), name[:n.start()].strip()
         out["lines"].append({"text": name, "quantity": qty, "quantity_unit": unit, "unit_price": None,
                              "total_price": price, "is_deposit": name.startswith("PANT")})
     return out
@@ -42,6 +47,14 @@ def normalize(user):
     items = []
     for l in data:
         t = l["text"]
+        c = CATALOGUE.get(t.upper())
+        if c:
+            existing = next((x["id"] for x in cands if x["name"].lower() == c["name"].lower()), None)
+            items.append({"index": l["index"], "product_name": c["name"], "brand": c.get("brand"),
+                          "unit_kind": c["kind"], "pack_size": c.get("size"), "pack_unit": c.get("unit"),
+                          "sold_loose": bool(c.get("loose")), "existing_product_id": existing,
+                          "tags": c.get("tags", []), "confidence": c.get("confidence", 0.95)})
+            continue
         size = re.search(r"(\d+(?:[.,]\d+)?)\s?(G|KG|L|ML)\b", t)
         name = re.sub(r"\s*\d+(?:[.,]\d+)?\s?(G|KG|L|ML)\b", "", t).strip().capitalize()
         low = t.lower()
@@ -77,4 +90,8 @@ class H(BaseHTTPRequestHandler):
             ans = normalize(user)
         self.send({"choices": [{"message": {"content": "<think>ok</think>" + json.dumps(ans)}}]})
 
-HTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()
+if len(sys.argv) > 2:
+    with open(sys.argv[2], encoding="utf-8") as f:
+        CATALOGUE = {c["text"].upper(): c for c in json.load(f)["products"]}
+# MOCK_LLM_HOST=0.0.0.0 when it runs in its own container (deploy/demo/compose.demo.yml).
+HTTPServer((os.environ.get("MOCK_LLM_HOST", "127.0.0.1"), int(sys.argv[1])), H).serve_forever()
