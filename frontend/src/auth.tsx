@@ -24,11 +24,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     staleTime: 5 * 60_000,
   });
 
-  // Follow the language stored on the account (same language on every device).
+  // Follow the language stored on the account (same language on every device). Not for a shared
+  // read-only account: there each visitor keeps the language picked in their own browser.
   useEffect(() => {
     const locale = me.data?.locale;
-    if (locale && locale !== i18n.language) i18n.changeLanguage(locale);
-  }, [me.data?.locale]);
+    if (locale && !me.data?.read_only && locale !== i18n.language) i18n.changeLanguage(locale);
+  }, [me.data?.locale, me.data?.read_only]);
 
   useEffect(() => {
     const onLoggedOut = () => {
@@ -51,15 +52,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     qc.clear();
   }, [qc]);
 
+  // A read-only account (public demo) is shared, so its language is only changed in this browser.
+  const readOnly = me.data?.read_only ?? false;
   const setLanguage = useCallback(
     async (lang: Lang) => {
       await i18n.changeLanguage(lang);
-      if (tokenStore.get()) {
+      if (tokenStore.get() && !readOnly) {
         await api.PATCH("/api/v1/auth/me", { body: { locale: lang } });
         qc.invalidateQueries({ queryKey: ["me"] });
       }
     },
-    [qc],
+    [qc, readOnly],
   );
 
   return <Ctx.Provider value={{ token, user: me.data, signIn, signOut, setLanguage }}>{children}</Ctx.Provider>;

@@ -21,6 +21,8 @@ pub enum AppError {
     Unauthorized,
     #[error("forbidden")]
     Forbidden,
+    #[error("this account is read-only")]
+    ReadOnly,
     #[error("{1}")]
     BadRequest(&'static str, String),
     #[error("{1}")]
@@ -45,6 +47,7 @@ impl IntoResponse for AppError {
             AppError::NotFound => (StatusCode::NOT_FOUND, "not_found", self.to_string()),
             AppError::Unauthorized => (StatusCode::UNAUTHORIZED, "unauthorized", self.to_string()),
             AppError::Forbidden => (StatusCode::FORBIDDEN, "forbidden", self.to_string()),
+            AppError::ReadOnly => (StatusCode::FORBIDDEN, "read_only", self.to_string()),
             AppError::BadRequest(code, msg) => (StatusCode::BAD_REQUEST, *code, msg.clone()),
             AppError::Conflict(code, msg) => (StatusCode::CONFLICT, *code, msg.clone()),
             AppError::Db(sqlx::Error::RowNotFound) => {

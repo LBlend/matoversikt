@@ -182,6 +182,35 @@ Dockerfile          Multi-stage: frontend build → Rust build → slim runtime 
 
 Newest first. Each entry: date, what was done, what's next, known issues.
 
+### 2026-12-09 — session 2
+- Ran a dev instance (dev DB on 5433, backend with worker, Vite, mock LLM).
+- Receipt page: the original-file viewer spun forever when the file request failed; it now shows
+  "could not load the original file" (`receipt.fileMissing`). Cause in the dev DB: the 5 receipts
+  from session 1 point to upload files that no longer exist in `data/uploads`.
+- Demo data for a demo instance (owner request): `tools/demo/seed_demo.py` + `tools/demo/catalogue.json`
+  (~80 products). Uploads ~340 generated PDFs through the API; `mock_llm.py` takes the catalogue to
+  normalize them into proper products. Checked: all processed, 20 receipts in review on purpose,
+  chain comparison gives sensible numbers. Seeded into the `demo` account in the dev DB (358 receipts).
+- Deleted the 5 broken session-1 receipts of `leander` (owner approved).
+- New chains (migration `0004_more_chains.sql`, owner request): Gigaboks, Matkroken, Jacobs,
+  Holdbart (online surplus food). Groups left empty: not known for sure, owner can set them. Also in
+  the demo data (Gigaboks monthly stock-up, Jacobs premium, Matkroken during the July holiday,
+  Holdbart online orders of long-life goods).
+- Public demo (owner decision: matdemo.furumo.eu, read-only account, login shown on the page):
+  `READ_ONLY_USERS` and `DEMO_LOGIN=user:password` (that account is always read-only). Enforced in
+  the `AuthUser` extractor: any non-GET request except logout → 403 `read_only`. `User.read_only`
+  and `AuthConfig.demo_login` in the API; UI shows a demo box on the login page, a read-only note,
+  hides upload, and keeps the language per browser for read-only accounts. Setup steps, compose
+  override (mock LLM container for seeding), env and nginx example in `deploy/demo/`. Tested
+  against the dev instance (all writes refused, reads and receipt files work).
+- Next: deploy the demo on the owner's server (steps in `deploy/demo/README.md`; not done, no access).
+- Known: the personal price index mixes chains (see "Known gaps"), so in the demo it shows −2 % for
+  the last 12 months although every price rises: December 2025 was bought at the expensive chains.
+  Comparing each product only with its previous price at the same chain would fix it; that changes
+  the agreed method in section 3, ask the owner first.
+- Known: each "Open the demo" click creates an API token that stays until logout; tokens of the demo
+  account are never cleaned up.
+
 ### 2026-11-18 — session 1, continued
 - Initial git commit.
 - Owner approved fetching from SSB. Added the official consumer price index (table 14700): daily

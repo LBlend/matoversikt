@@ -32,6 +32,16 @@ export function LoginPage() {
     },
   });
 
+  const demoLogin = config.data?.demo_login ?? null;
+  const demo = useMutation({
+    mutationFn: () =>
+      unwrap(api.POST("/api/v1/auth/login", { body: { username: demoLogin!.username, password: demoLogin!.password, token_name: "demo" } })),
+    onSuccess: (res) => {
+      signIn(res.token);
+      navigate({ to: "/" });
+    },
+  });
+
   const onSubmit = (e: FormEvent) => {
     e.preventDefault();
     if (setup && password !== confirm) {
@@ -56,6 +66,19 @@ export function LoginPage() {
             <>
               <h1 className="text-lg font-semibold">{setup ? t("login.setupTitle") : t("login.title")}</h1>
               {setup && <p className="mt-1 text-sm text-ink-2">{t("login.setupIntro")}</p>}
+
+              {demoLogin && !setup && (
+                <div className="mt-4 rounded-lg border border-line bg-surface-0 p-4">
+                  <h2 className="text-sm font-semibold">{t("login.demoTitle")}</h2>
+                  <p className="mt-1 text-sm text-ink-2">
+                    {t("login.demoText", { username: demoLogin.username, password: demoLogin.password })}
+                  </p>
+                  <ErrorNote error={demo.error} />
+                  <Button variant="primary" className="mt-3 w-full" loading={demo.isPending} onClick={() => demo.mutate()}>
+                    {t("login.demoButton")}
+                  </Button>
+                </div>
+              )}
 
               {config.data?.password_login && (
                 <form onSubmit={onSubmit} className="mt-5 space-y-4">

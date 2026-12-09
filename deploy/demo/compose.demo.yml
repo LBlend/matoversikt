@@ -1,0 +1,15 @@
+# Public demo instance: the normal stack plus the mock LLM that turns the generated demo receipts
+# into products. Use together with compose.yml (see deploy/demo/README.md):
+#
+#   docker compose -f compose.yml -f deploy/demo/compose.demo.yml up -d --build
+#
+# The mock LLM is only needed while seeding; the demo account can't upload anything.
+services:
+  mock-llm:
+    image: python:3.13-alpine
+    command: ["python", "-I", "/tools/mock_llm.py", "18080", "/tools/demo/catalogue.json"]
+    environment:
+      MOCK_LLM_HOST: 0.0.0.0
+    volumes:
+      - ./tools:/tools:ro
+    restart: unless-stopped

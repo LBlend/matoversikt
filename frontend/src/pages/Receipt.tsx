@@ -112,22 +112,30 @@ export function ReceiptPage() {
 function ReceiptFile({ id, mime }: { id: string; mime: string | null }) {
   const { t } = useTranslation();
   const [url, setUrl] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
   useEffect(() => {
     let current: string | null = null;
+    let cancelled = false;
+    setUrl(null);
+    setFailed(false);
     receiptFileUrl(id)
       .then((u) => {
+        if (cancelled) return URL.revokeObjectURL(u);
         current = u;
         setUrl(u);
       })
-      .catch(() => setUrl(null));
+      .catch(() => !cancelled && setFailed(true));
     return () => {
+      cancelled = true;
       if (current) URL.revokeObjectURL(current);
     };
   }, [id]);
 
   return (
     <Card className="overflow-hidden lg:sticky lg:top-6 lg:self-start">
-      {!url ? (
+      {failed ? (
+        <p className="p-4 text-sm text-ink-3">{t("receipt.fileMissing")}</p>
+      ) : !url ? (
         <Spinner />
       ) : mime === "application/pdf" ? (
         <object data={url} type="application/pdf" className="h-[75vh] w-full" aria-label={t("receipt.original")}>

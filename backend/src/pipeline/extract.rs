@@ -5,7 +5,7 @@ use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-pub const SYSTEM_PROMPT: &str = r#"You extract data from Norwegian grocery receipts (Kiwi, Rema 1000, Coop Extra, Meny, Spar, Joker, Coop Obs, Coop Mega, Coop Prix, Bunnpris, Oda, ...). Answer with JSON matching the schema only.
+pub const SYSTEM_PROMPT: &str = r#"You extract data from Norwegian grocery receipts (Kiwi, Rema 1000, Coop Extra, Meny, Spar, Joker, Coop Obs, Coop Mega, Coop Prix, Bunnpris, Gigaboks, Matkroken, Jacobs, Oda, Holdbart, ...). Answer with JSON matching the schema only.
 
 Rules:
 - One entry in "lines" per purchased item, in receipt order. "text" is the item text exactly as printed, without the price.

@@ -32,6 +32,15 @@ pub struct Config {
     #[arg(long, env = "DISABLE_PASSWORD_LOGIN", default_value_t = false)]
     pub disable_password_login: bool,
 
+    /// Comma-separated usernames that may only look, e.g. a public demo account. Every change
+    /// (upload, edit, delete, settings, tokens) is refused for them.
+    #[arg(long, env = "READ_ONLY_USERS", value_delimiter = ',', default_value = "")]
+    pub read_only_users: Vec<String>,
+
+    /// Public demo: "username:password" shown on the login page. That account is always read-only.
+    #[arg(long, env = "DEMO_LOGIN")]
+    pub demo_login: Option<String>,
+
     #[command(flatten)]
     pub oidc: OidcConfig,
 
@@ -121,6 +130,19 @@ impl OidcConfig {
 }
 
 impl Config {
+    /// DEMO_LOGIN split into (username, password).
+    pub fn demo_login(&self) -> Option<(&str, &str)> {
+        let (user, password) = self.demo_login.as_deref()?.split_once(':')?;
+        Some((user.trim(), password)).filter(|(u, p)| !u.is_empty() && !p.is_empty())
+    }
+
+    /// The account may not change anything (READ_ONLY_USERS, or the DEMO_LOGIN account).
+    pub fn is_read_only(&self, username: &str) -> bool {
+        let username = username.trim();
+        self.demo_login().is_some_and(|(u, _)| u.eq_ignore_ascii_case(username))
+            || self.read_only_users.iter().any(|u| !u.trim().is_empty() && u.trim().eq_ignore_ascii_case(username))
+    }
+
     /// PUBLIC_URL without trailing slash.
     pub fn public_url(&self) -> Option<String> {
         self.public_url.as_deref().map(|u| u.trim_end_matches('/').to_string()).filter(|u| !u.is_empty())
